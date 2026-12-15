@@ -5,6 +5,7 @@
 ^LICENSE\.md$
 ^bvarnet\.Rproj$
 ^dev$
+^validation$
 ^AGENTS.md
 ^_pkgdown\.yml$
 ^docs$

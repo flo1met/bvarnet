@@ -18,6 +18,7 @@ src/stan/**/*.exe
 src/stan/**/*.EXE
 
 dev/
+/validation/
 plans/
 experiments/
 cache/
