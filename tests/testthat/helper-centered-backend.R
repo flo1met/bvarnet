@@ -24,7 +24,7 @@ centered_fixture <- function(family, n_re = 2L, prior_family = 1L, empty_x = FAL
     sd[[paste0(block, "_scale")]] <- if (block == "phi") .6 else 1.3
     sd[[paste0(block, "_df")]] <- 5
   }
-  if (family == "ordinal") sd$C <- 4L
+  if (family == "ordinal") sd <- c(sd, .ordinal_layout(list(1:4, 1:4)))
   pars <- list(beta = matrix(seq_len(sd$n_fe * 2) / 30, sd$n_fe, 2),
                phi = matrix(c(.12, -.14, .08, -.03, -.1, .05, .02, .09), 4, 2),
                sd_u = matrix(seq_len(2 * sd$n_re) / 10 + .2, 2, sd$n_re),
@@ -61,7 +61,7 @@ reference_density <- function(pars, sd, family) {
   if (family == "ordinal") {
     prior <- prior + lp(pars$beta, "beta") + lp(pars$kappa, "kappa")
     likelihood <- sum(vapply(seq_len(sd$p), function(j)
-      oracle_ll_acat_node(eta[, j], pars$kappa[j, ], sd$Y[, j], sd$C), numeric(1)))
+      oracle_ll_acat_node(eta[, j], if (is.list(pars$kappa)) pars$kappa[[j]] else pars$kappa[j, ], sd$Y[, j], sd$C[j]), numeric(1)))
   } else {
     prior <- prior + lp(pars$beta[1, ], "intercept") + lp(pars$beta[-1, ], "beta")
     likelihood <- if (family == "bernoulli")
@@ -87,8 +87,13 @@ natural_stan_parameters <- function(pars, sd) {
       pars[[block]] <- array(pars[[block]], c(sd$p, sd$J, sd$n_re))
     }
   }
-  for (block in c("kappa", "kappa_centered"))
-    if (is.list(pars[[block]])) pars[[block]] <- do.call(rbind, pars[[block]])
+  for (block in c("kappa", "kappa_centered")) {
+    packed <- pars[[paste0(block, "_packed")]]
+    if (!is.null(packed)) {
+      chunks <- split(as.numeric(packed), rep(seq_along(sd$C), sd$C - 1L))
+      pars[[block]] <- if (length(unique(sd$C)) == 1L) do.call(rbind, chunks) else chunks
+    }
+  }
   if (sd$n_fe == 0L) pars$beta <- matrix(numeric(), 0L, sd$p)
   pars
 }
@@ -97,12 +102,15 @@ reference_from_sampled <- function(sampled, sd, family) {
   sampled <- natural_stan_parameters(sampled, sd)
   pars <- sampled
   if (family != "ordinal") pars$beta <- sampled$beta_centered
-  if (family == "ordinal") pars$kappa <- sampled$kappa_centered
+  if (family == "ordinal") pars$kappa <- lapply(seq_len(sd$p), function(j) {
+    shift <- sum(colMeans(sd$B) * sampled$phi[, j]) +
+             sum(colMeans(sd$X) * sampled$beta[, j])
+    sampled$kappa_centered_packed[sd$threshold_offset[j] + seq_len(sd$C[j] - 1L) - 1L] + shift
+  })
   for (node in seq_len(sd$p)) {
     shift <- sum(colMeans(sd$B) * sampled$phi[, node])
     if (family == "ordinal") {
-      shift <- shift + sum(colMeans(sd$X) * sampled$beta[, node])
-      pars$kappa[node, ] <- sampled$kappa_centered[node, ] + shift
+      next
     } else {
       shift <- shift + sum(colMeans(sd$X)[-1] * sampled$beta_centered[-1, node])
       pars$beta[1, node] <- sampled$beta_centered[1, node] - shift
@@ -114,7 +122,7 @@ reference_from_sampled <- function(sampled, sd, family) {
 centered_fixed_fit <- function(sd, pars, family) {
   init <- .bvarnet_centered_init(pars, sd, family, 1)[[1]]
   model <- compile_stan_source(.bvarnet_model_for_family(family))
-  fit <- model$sample(data = sd, init = list(init), fixed_param = TRUE,
+  fit <- model$sample(data = .bvarnet_sampling_data(sd), init = list(init), fixed_param = TRUE,
                chains = 1, parallel_chains = 1, iter_warmup = 0, iter_sampling = 1,
                seed = 1, refresh = 0, sig_figs = 18, show_messages = FALSE)
   # Some CmdStanR versions require this before density/gradient transformations.

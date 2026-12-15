@@ -562,6 +562,10 @@ assemble_long_df <- function(Y, X_cov, N, T_obs, p, q) {
 #'
 #' @param fit A fitted \code{bvarnet} object (output from \code{bvar()}).
 #' @param truth The \code{truth} component from \code{sim_var()} output.
+#'   Fit the outcomes in the order given by \code{names(truth$family)}.
+#'   For ordinal simulations, use the original scores and pass
+#'   \code{categories = seq_len(truth$C)} to \code{bvar()} to retain the full
+#'   generating scale when a category is absent from the sample.
 #' @param ci_width Numeric scalar strictly between 0 and 1. Mass of the
 #'   equal-tailed credible interval used for \code{ci_lower}, \code{ci_upper},
 #'   and the \code{covered} indicator (default 0.95).
@@ -587,33 +591,60 @@ compare_to_truth <- function(fit, truth, ci_width = 0.95,
   alpha_hi <- probs[2L]
   p <- truth$p
   family_vec <- truth$family
-  if (length(family_vec) == 1L)
-    family_vec <- rep(family_vec, p)
+  if (length(family_vec) == 1L && p > 1L)
+    family_vec <- rep(unname(family_vec), p)
+  if (p != length(fit$family) || !identical(unname(family_vec), unname(fit$family)))
+    stop("Truth outcomes and families must match the fitted model.", call. = FALSE)
+  truth_names <- names(family_vec)
+  fit_names <- names(fit$family)
+  if (!is.null(truth_names) && !is.null(fit_names) && !identical(truth_names, fit_names))
+    stop("Truth and fitted outcomes must have the same names in the same order.", call. = FALSE)
+
+  model <- .bvarnet_model_structure(fit)
+  ord_nodes <- which(family_vec == "ordinal")
+  if (length(ord_nodes)) {
+    if (!is.list(truth$kappa) || length(truth$kappa) != p ||
+        !all(vapply(truth$kappa[ord_nodes], function(x)
+          is.numeric(x) && length(x) >= 1L && all(is.finite(x)), logical(1))))
+      stop("Truth must contain a finite threshold vector for each ordinal outcome.", call. = FALSE)
+    expected <- .ordinal_threshold_names(lengths(truth$kappa[ord_nodes]) + 1L, ord_nodes)
+    draws_kappa <- extract_draws(fit, "kappa")
+    if (!setequal(expected, colnames(draws_kappa)))
+      stop("Truth threshold lengths must match the fitted ordinal categories.", call. = FALSE)
+    if (!is.null(truth$C) && !is.null(model$categories)) {
+      truth_values <- as.numeric(seq_len(truth$C))
+      matches <- vapply(model$categories, function(values)
+        identical(as.numeric(values), truth_values), logical(1L))
+      if (any(!matches))
+        stop("Fitted ordinal category values must match the simulation scale for ",
+             paste(names(matches)[!matches], collapse = ", "), ".",
+             call. = FALSE)
+    }
+  }
 
   results <- list()
 
   # ── beta (intercept + covariates) ────────────────────────────────────────
   draws_beta <- extract_draws(fit, "beta")
   # Stan layout: beta[fe_idx, node]
-  n_fe <- .bvarnet_model_structure(fit)$n_fe
+  n_fe <- model$n_fe
   for (node in seq_len(p)) {
     family_node <- family_vec[node]
     for (fe in seq_len(n_fe)) {
       par_name <- paste0("beta[", fe, ",", node, "]")
-      d <- draws_beta[, par_name]
 
       # Map to truth:
       #   fe=1 for bernoulli/gaussian is intercept → alpha[node]
-      #   fe=1 for ordinal is NA sentinel (skip)
-      #   fe>1 is gamma[fe-1, node] (bernoulli/gaussian) or gamma[fe, node] (ordinal)
+      # Mixed fits insert an ordinal intercept sentinel; pure ordinal fits
+      # have only covariate rows and must retain their first coefficient.
       if (family_node %in% c("bernoulli", "gaussian") && fe == 1L) {
         true_val <- truth$alpha[node]
         par_label <- "intercept"
-      } else if (family_node == "ordinal" && fe == 1L) {
+      } else if (family_node == "ordinal" && .is_mixed(fit) && fe == 1L) {
         # NA sentinel — skip ordinal intercept row
         next
       } else {
-        gamma_idx <- if (family_node == "ordinal") fe else fe - 1L
+        gamma_idx <- if (family_node == "ordinal" && !.is_mixed(fit)) fe else fe - 1L
         true_val <- if (!is.null(truth$gamma) && gamma_idx <= nrow(truth$gamma)) {
           truth$gamma[gamma_idx, node]
         } else {
@@ -621,6 +652,7 @@ compare_to_truth <- function(fit, truth, ci_width = 0.95,
         }
         par_label <- paste0("gamma_", gamma_idx)
       }
+      d <- draws_beta[, par_name]
 
       results[[length(results) + 1L]] <- .compare_row(
         par_label = par_label, node = node, true_val = true_val,
@@ -661,12 +693,9 @@ compare_to_truth <- function(fit, truth, ci_width = 0.95,
   }
 
   # ── kappa (ordinal nodes) ───────────────────────────────────────────
-  ord_nodes <- which(family_vec == "ordinal")
   if (length(ord_nodes) > 0L) {
-    draws_kappa <- extract_draws(fit, "kappa")
-    C <- truth$C
     for (node in ord_nodes) {
-      for (k in seq_len(C - 1L)) {
+      for (k in seq_along(truth$kappa[[node]])) {
         par_name <- paste0("kappa[", node, ",", k, "]")
         d <- draws_kappa[, par_name]
 

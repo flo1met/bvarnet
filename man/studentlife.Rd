@@ -7,7 +7,7 @@
 \format{
 \subsection{\code{studentlife}}{
 
-A data frame with 1912 rows and 72 columns:
+A data frame with 1912 rows and 76 columns:
 }
 }
 \source{

@@ -42,12 +42,13 @@ test_that("public extraction, summaries and BFs ignore centered blocks and colum
 
 test_that("mixed nodes remove internal coordinates from draws and diagnostics", {
   families <- c(a = "gaussian", b = "gaussian", c = "ordinal", d = "ordinal")
-  shared <- list(p = 4L, K = 2L, n_fe = 2L, n_re = 0L, n_obs = 12L,
+  shared <- list(categories = list(c = as.numeric(1:3), d = as.numeric(1:4)),
+                 C_per_node = c(c = 3L, d = 4L), p = 4L, K = 2L, n_fe = 2L, n_re = 0L, n_obs = 12L,
                  Y = cbind(rep(0, 12), rep(0, 12), rep(1:3, 4), rep(1:4, 3)))
   make_node <- function(family, C) {
     nms <- c("lp__", sprintf("phi[%d,1]", 1:8),
-             if (family == "ordinal") c("beta[1,1]", sprintf("kappa[1,%d]", seq_len(C - 1)),
-                                          sprintf("kappa_centered[1,%d]", seq_len(C - 1)))
+             if (family == "ordinal") c("beta[1,1]", sprintf("kappa_packed[%d]", seq_len(C - 1)),
+                                          sprintf("kappa_centered_packed[%d]", seq_len(C - 1)))
              else c("beta[1,1]", "beta[2,1]", "beta_centered[1,1]", "beta_centered[2,1]", "sigma[1]"))
     values <- array(seq_len(40 * 2 * length(nms)) / 100, c(40, 2, length(nms)),
                     dimnames = list(NULL, NULL, nms))

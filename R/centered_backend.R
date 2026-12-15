@@ -1,10 +1,22 @@
 # Internal predictor-centering coordinates. R's public X/B/Z and prior reference
 # are unchanged; only Stan's sampled intercepts/thresholds use centered columns.
 
-.bvarnet_public_draws <- function(draws) {
+.bvarnet_public_draws <- function(draws, standata = NULL, node_ids = NULL) {
   public <- dimnames(draws)[[3L]]
-  public <- public[!grepl("^(beta_centered|kappa_centered)\\[", public)]
-  posterior::subset_draws(draws, variable = public)
+  public <- public[!grepl("^(beta_centered|kappa_centered_packed)\\[", public)]
+  draws <- posterior::subset_draws(draws, variable = public)
+  packed <- grep("^kappa_packed\\[[0-9]+\\]$", public)
+  if (length(packed)) {
+    expected <- paste0("kappa_packed[", seq_len(sum(standata$C - 1L)), "]")
+    if (is.null(standata$C) || !setequal(public[packed], expected) || anyDuplicated(public))
+      stop("Packed threshold columns do not match ordinal category counts.", call. = FALSE)
+    names_out <- .ordinal_threshold_names(standata$C,
+      if (is.null(node_ids)) seq_along(standata$C) else node_ids)
+    public[packed] <- names_out[match(public[packed], expected)]
+    if (anyDuplicated(public)) stop("Duplicate public parameter names.", call. = FALSE)
+    dimnames(draws)[[3L]] <- public
+  }
+  draws
 }
 
 # Complete public location/slope initializers are required: otherwise an
@@ -17,7 +29,7 @@
       any(!nzchar(names(init))) || anyDuplicated(names(init)))
     fail("each chain must supply a uniquely named parameter list.")
 
-  if (any(c("beta_centered", "kappa_centered") %in% names(init)))
+  if (any(c("beta_centered", "kappa_centered_packed", "kappa_packed") %in% names(init)))
     fail("use public beta/phi/kappa, not internal centered parameter names.")
   allowed <- c("beta", "phi", "z_u", "sd_u",
                if (family == "gaussian") "sigma",
@@ -30,8 +42,6 @@
     x <- init[[name]]
     if (length(x) == 0L && prod(dimensions) == 0L)
       return(matrix(numeric(0), dimensions[1L], dimensions[2L]))
-    # An ordinal array of vectors may be supplied as a list of node vectors.
-    if (name == "kappa" && is.list(x)) x <- do.call(rbind, x)
     if (!is.numeric(x) || !identical(as.integer(dim(x)), as.integer(dimensions)) ||
         any(!is.finite(x)))
       fail(paste0("supply complete public beta/phi",
@@ -51,20 +61,39 @@
     fail("the location shift is nonfinite; rescale the predictors or initial values.")
 
   if (family == "ordinal") {
-    kappa <- check_matrix("kappa", c(standata$p, standata$C - 1L))
+    kappa <- init$kappa
+    # JSON simplification can turn equal-length threshold lists into a matrix.
+    if (is.matrix(kappa) && nrow(kappa) == standata$p)
+      kappa <- lapply(seq_len(standata$p), function(j) kappa[j, ])
+    if (is.list(kappa) && !is.null(names(kappa))) {
+      outcomes <- names(standata$categories)
+      if (anyDuplicated(names(kappa)) || !setequal(names(kappa), outcomes))
+        fail("kappa names must match this fit's ordinal outcomes.")
+      kappa <- kappa[outcomes]
+    }
+    if (!is.list(kappa) || length(kappa) != standata$p ||
+        !identical(as.integer(lengths(kappa)), as.integer(standata$C) - 1L) ||
+        !all(vapply(kappa, function(x) is.numeric(x) && !is.complex(x) &&
+                    is.null(dim(x)) && all(is.finite(x)), logical(1))))
+      fail("supply complete public beta/phi/kappa; kappa must contain one finite vector of length C[j] - 1 per outcome.")
     # JSON cannot encode the second extent of a [0,p] matrix. Let Stan
     # initialize this empty block rather than emitting an ambiguous [].
     init$beta <- if (standata$n_fe > 0L) beta else NULL
     init$kappa <- NULL
-    init$kappa_centered <- sweep(kappa, 1L, shift, "-")
+    init$kappa_centered_packed <- as.array(unlist(Map(function(x, s) x - s, kappa, shift), use.names = FALSE))
   } else {
     beta[1L, ] <- beta[1L, ] + shift
     init$beta <- NULL
     init$beta_centered <- beta
   }
-  location <- if (family == "ordinal") init$kappa_centered else init$beta_centered
+  location <- if (family == "ordinal") init$kappa_centered_packed else init$beta_centered
   if (any(!is.finite(location)))
     fail("the centered location is nonfinite; rescale the predictors or initial values.")
+  # Empty RE blocks carry no parameters and lose their dimensions in JSON.
+  if (identical(standata$n_re, 0L)) {
+    init$sd_u <- NULL
+    init$z_u <- NULL
+  }
   init
 }
 
@@ -95,7 +124,7 @@
     # Accept one named parameter list as well as CmdStanR's per-chain lists.
     if (length(init) && !is.null(names(init)) &&
         any(names(init) %in% c("beta", "phi", "kappa", "sigma", "sd_u", "z_u",
-                               "beta_centered", "kappa_centered")))
+                               "beta_centered", "kappa_centered_packed", "kappa_packed")))
       init <- rep(list(init), chains)
   } else {
     stop("Unsupported 'init'. Use a numeric radius, public parameter lists, ",

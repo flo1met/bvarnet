@@ -27,8 +27,10 @@ data {
     array[n_obs] int<lower=1, upper=J> id; // person identifier
 
     // --- ordinal-specific ---
-    int<lower=2> C; // number of ordered categories (shared across all nodes) // keeping fixed for now
-    array[n_obs, p] int<lower=1, upper=C> Y; // ordinal outcome matrix
+    array[p] int<lower=2> C;
+    array[p] int<lower=1> threshold_offset;
+    int<lower=1> sum_Cm1;
+    array[n_obs, p] int<lower=1> Y; // per-column upper bounds checked below
 
     matrix[n_obs, p*K] B; // design matrix lagged parameters
     matrix[n_obs, n_fe] X; // design matrix fixed effects (NO intercept — absorbed by kappa)
@@ -62,6 +64,13 @@ data {
 transformed data {
    matrix[n_obs, n_fe + p*K] X_fixed = append_col(X, B);
    row_vector[n_fe + p*K] fixed_means;
+   if (sum_Cm1 != sum(C) - p) reject("Inconsistent threshold count");
+   for (node in 1:p) {
+       if (threshold_offset[node] != 1 + sum(C[1:node]) - C[node] - (node - 1))
+           reject("Inconsistent threshold threshold_offset");
+       for (n in 1:n_obs)
+           if (Y[n, node] > C[node]) reject("Ordinal response exceeds its category count");
+   }
    // No intercept column, including when n_fe = 0. Z is not centered.
    for (k in 1:(n_fe + p*K)) {
        fixed_means[k] = mean(X_fixed[,k]);
@@ -71,8 +80,8 @@ transformed data {
    // Fixed 1×C coefficient matrix encoding the adjacent-category constraint:
    // beta_adj[1, c] = c - 1  so that  alpha[c] + eta[n] * (c-1) = lambda[n,c]
    // Passed as the `beta` argument to categorical_logit_glm_lpmf.
-   matrix[1, C] beta_adj;
-   for (c in 1:C)
+   matrix[1, max(C)] beta_adj;
+   for (c in 1:max(C))
        beta_adj[1, c] = c - 1;
 }
 parameters {
@@ -83,11 +92,11 @@ parameters {
    matrix<lower=0>[p, n_re] sd_u; // RE scales
 
    // --- ordinal-specific ---
-   // Adjacent-category thresholds, one vector per node, NO order constrain.
-   array[p] vector[C - 1] kappa_centered;
+   // Packed adjacent-category thresholds, without ordering constraints.
+   vector[sum_Cm1] kappa_centered_packed;
 }
 transformed parameters {
-   array[p] vector[C - 1] kappa;
+   vector[sum_Cm1] kappa_packed;
    // random effects precomputation (non-centered)
    array[p] matrix[J, n_re] u;
    // Restore public thresholds before evaluating their original priors.
@@ -95,7 +104,8 @@ transformed parameters {
    {
        row_vector[p] shift = fixed_means * append_row(beta, phi);
        for (node in 1:p)
-           kappa[node] = kappa_centered[node] + shift[node];
+           kappa_packed[threshold_offset[node]:(threshold_offset[node] + C[node] - 2)] =
+               segment(kappa_centered_packed, threshold_offset[node], C[node] - 1) + shift[node];
    }
    for (node in 1:p)
         u[node] = diag_post_multiply(z_u[node], sd_u[node,]');
@@ -113,15 +123,14 @@ model {
         target += std_normal_lpdf(to_vector(z_u[node]));
 
     /// threshold priors
-    for (node in 1:p)
-        target += set_prior(kappa[node], prior_kappa_fam, kappa_loc, kappa_scale, kappa_df);
+    target += set_prior(kappa_packed, prior_kappa_fam, kappa_loc, kappa_scale, kappa_df);
 
     // Likelihood
     for (node in 1:p) {
         vector[n_obs] eta_re;
         vector[n_fe + p*K] b_fixed;
 
-        // calculate offset: eta_re[n] = Z[n,] * u[node][id[n], ]'
+        // calculate threshold_offset: eta_re[n] = Z[n,] * u[node][id[n], ]'
         eta_re = (n_re > 0)
             ? rows_dot_product(Z, u[node][id,])
             : rep_vector(0.0, n_obs);
@@ -148,14 +157,14 @@ model {
         // => alpha[c] + eta[n]*(c-1) = (c-1)*eta[n] - kappa_cumsum[c] = lambda[n,c]  ✓
         //
         // Pre-compute cumulative kappa
-        vector[C] kappa_cumsum;
+        vector[C[node]] kappa_cumsum;
         kappa_cumsum[1] = 0;
-        for (c in 2:C)
-            kappa_cumsum[c] = kappa_cumsum[c - 1] + kappa_centered[node][c - 1];
+        for (c in 2:C[node])
+            kappa_cumsum[c] = kappa_cumsum[c - 1] + kappa_centered_packed[threshold_offset[node] + c - 2];
 
-        vector[C] alpha_cat = -kappa_cumsum;
+        vector[C[node]] alpha_cat = -kappa_cumsum;
         alpha_cat[1] = 0; // kappa_cumsum[1] = 0 so this is a no-op, but explicit
 
-        target += categorical_logit_glm_lpmf(Y[, node] | to_matrix(eta), alpha_cat, beta_adj);
+        target += categorical_logit_glm_lpmf(Y[, node] | to_matrix(eta), alpha_cat, beta_adj[, 1:C[node]]);
     }
 }

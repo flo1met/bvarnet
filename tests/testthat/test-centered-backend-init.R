@@ -1,6 +1,6 @@
 location_init_fixture <- function(family = "gaussian") {
   ordinal <- family == "ordinal"
-  list(p = 1L, K = 1L, n_fe = if (ordinal) 1L else 2L, C = 4L,
+  list(p = 1L, K = 1L, n_fe = if (ordinal) 1L else 2L, C = as.array(4L),
        X = if (ordinal) matrix(c(8, 12)) else cbind(1, c(8, 12)),
        B = matrix(if (family == "bernoulli") c(0, 1) else c(1, 3)))
 }
@@ -23,7 +23,7 @@ test_that("complete public initializers map location and preserve other blocks",
   sd <- location_init_fixture("ordinal")
   init <- list(kappa = list(c(5.4, 4, 4.9)), phi = matrix(.4), beta = matrix(.3))
   mapped <- .bvarnet_centered_init(init, sd, "ordinal", 1L)[[1]]
-  expect_equal(mapped$kappa_centered, matrix(c(1.6, .2, 1.1), 1))
+  expect_equal(mapped$kappa_centered_packed, as.array(c(1.6, .2, 1.1)))
   expect_identical(mapped$beta, init$beta)
   expect_null(mapped[["kappa", exact = TRUE]])
 })
@@ -67,7 +67,7 @@ test_that("ordinal zero-width beta and mixed node-specific functions are support
   sd$n_fe <- 0L; sd$X <- matrix(numeric(), 2, 0)
   init <- list(phi = matrix(.4), kappa = matrix(c(2.4, 1, 1.9), 1))
   mapped <- .bvarnet_centered_init(init, sd, "ordinal", 1)[[1]]
-  expect_equal(mapped$kappa_centered, matrix(c(1.6, .2, 1.1), 1))
+  expect_equal(mapped$kappa_centered_packed, as.array(c(1.6, .2, 1.1)))
   expect_null(mapped[["beta", exact = TRUE]])
   f <- function(chain_id, node_id) {
     list(beta = matrix(c(node_id + chain_id, .3), 2), phi = matrix(.4))

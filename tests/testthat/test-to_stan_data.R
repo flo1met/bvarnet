@@ -397,7 +397,7 @@ test_that("ordinal model adds C and kappa priors to stan data", {
 
   expect_true("C" %in% names(sd))
   expect_true("prior_kappa_fam" %in% names(sd))
-  expect_true(sd$C >= 2)
+  expect_true(all(sd$C >= 2))
 })
 
 
@@ -505,7 +505,7 @@ test_that("to_stan_data on sim_var output produces valid stan data (ordinal)", {
   sd <- get_standata_ordinal()
 
   expect_true(all(sd$Y >= 1))
-  expect_true(all(sd$Y <= sd$C))
+  expect_true(all(sweep(sd$Y, 2, sd$C, "<=")))
   expect_equal(sd$p, 3)
 })
 

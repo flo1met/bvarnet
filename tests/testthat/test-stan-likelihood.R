@@ -56,7 +56,7 @@ test_that("adjacent-category thresholds are not order-constrained", {
   res <- expect_stan_matches_oracle("ordinal", "model_ordinal")
 
   kappa <- matrix(res$stan[grep("^kappa", names(res$stan))],
-                  nrow = 2L, byrow = FALSE)
+                  nrow = 2L, byrow = TRUE)
 
   # 1. the fitted thresholds are genuinely non-monotone -- if this fails the
   #    fixture has stopped exercising the case the test exists for

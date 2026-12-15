@@ -15,7 +15,11 @@ compare_to_truth(
 \arguments{
 \item{fit}{A fitted \code{bvarnet} object (output from \code{bvar()}).}
 
-\item{truth}{The \code{truth} component from \code{sim_var()} output.}
+\item{truth}{The \code{truth} component from \code{sim_var()} output.
+Fit the outcomes in the order given by \code{names(truth$family)}.
+For ordinal simulations, use the original scores and pass
+\code{categories = seq_len(truth$C)} to \code{bvar()} to retain the full
+generating scale when a category is absent from the sample.}
 
 \item{ci_width}{Numeric scalar strictly between 0 and 1. Mass of the
 equal-tailed credible interval used for \code{ci_lower}, \code{ci_upper},

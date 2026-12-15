@@ -69,7 +69,7 @@ test_that("location reconstruction has the fixed signs, including ordinal n_fe=0
     skip_if_not_installed("Rcpp")
     fixture <- centered_fixture(family, 0L)
     sd <- fixture$data
-    sd$p <- sd$K <- sd$J <- 1L; sd$n_obs <- 2L; sd$id <- c(1L, 1L)
+    sd$p <- sd$K <- sd$J <- 1L; if (family == "ordinal") { sd$C <- as.array(4L); sd$threshold_offset <- as.array(1L); sd$sum_Cm1 <- 3L }; sd$n_obs <- 2L; sd$id <- c(1L, 1L)
     sd$X <- if (family == "ordinal") matrix(c(8, 12)) else cbind(1, c(8, 12))
     sd$n_fe <- ncol(sd$X)
     sd$B <- matrix(if (family == "bernoulli") c(0, 1) else c(1, 3))
@@ -146,7 +146,7 @@ test_that("all family targets agree with the public density after day/beep filte
         phi = matrix(0.08, sd$p * sd$K, sd$p), sd_u = matrix(0.4, sd$p, sd$n_re),
         z_u = array(0.1, c(sd$p, sd$J, sd$n_re)))
       if (family == "gaussian") pars$sigma <- c(1,1.2)
-      if (family == "ordinal") pars$kappa <- matrix(0.3, sd$p, sd$C - 1L)
+      if (family == "ordinal") pars$kappa <- matrix(0.3, sd$p, sd$C[1] - 1L)
       fit <- centered_fixed_fit(sd, pars, family)
       uv <- fit$unconstrain_variables(.bvarnet_centered_init(pars, sd, family, 1)[[1]])
       expect_equal(fit$log_prob(uv, jacobian = FALSE),

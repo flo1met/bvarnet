@@ -1,6 +1,7 @@
 # bvarnet 1.0.4.9000
 
 * `studentlife` documentation fix
+* Fix that categorical variables can now have different category counts per variable in the ordinal model.
 
 # bvarnet 1.0.4
 

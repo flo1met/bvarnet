@@ -19,6 +19,7 @@ bvar(
   na_action = c("listwise"),
   data,
   family = c("bernoulli", "ordinal", "gaussian"),
+  categories = NULL,
   priors = set_priors(),
   iter = 4000,
   warmup = 1000,
@@ -93,6 +94,20 @@ A scalar is recycled to all \code{y_cols}. A vector of length
 \code{length(y_cols)} (named or positional) specifies per-node families.
 Valid values: \code{"bernoulli"}, \code{"ordinal"}, \code{"gaussian"}.}
 
+\item{categories}{Allowed ordinal category values. Use \code{NULL} (default)
+to infer \code{1:max(observed)} separately for each ordinal outcome, using
+all nonmissing input values before row filtering. This retains unobserved
+interior categories but cannot infer an unobserved upper endpoint.
+A numeric vector such as \code{1:5} or \code{0:4} specifies the allowed
+values for every ordinal outcome. A named list such as
+\code{list(y1 = 1:3, y2 = 1:5)} specifies values separately; names must
+match exactly the ordinal outcomes, including in mixed-family models.
+Each vector must contain at least two finite, strictly increasing,
+integer-valued numbers, such as \code{c(1, 2, 4, 5)}. Supply the actual
+category values. Raw ordinal columns must be numeric. The likelihood uses
+consecutive codes in the declared order, and lag predictors use the
+original numeric scores. Explicit vectors retain unobserved categories.}
+
 \item{priors}{A \code{bvarnet_priors} object from \code{set_priors()}.
 Defaults to \code{set_priors()} (package defaults).}
 
@@ -120,7 +135,9 @@ hierarchical logistic models) but increases computation. Default
 \item{save_data}{Logical. Keep the Stan data used for estimation in the
 returned object's \code{standata} slot. Default \code{TRUE}. Set to
 \code{FALSE} to remove these data from the fitted model before saving or
-sharing it.}
+sharing it. For mixed fits, ordinal columns of \code{standata$Y} contain
+the likelihood codes, with the original category values in
+\code{standata$categories}.}
 
 \item{...}{Additional named arguments forwarded to the CmdStanR
 \code{$sample()} method, e.g. \code{init}, \code{refresh}, \code{thin},
@@ -169,6 +186,19 @@ removed argument is an error. Fits may use fewer responses and give different
 estimates than the former default.
 }
 
+\section{Ordinal categories and thresholds}{
+
+Ordinal thresholds have independent identical priors specified by
+\code{set_priors(kappa = ...)} (Normal(0, 2) by default), regardless of
+category count. Public thresholds are named \code{kappa[node, threshold]};
+each outcome has one fewer threshold than its resolved category count.
+Supply public threshold initializers as a list of numeric vectors, one per
+ordinal outcome, alongside complete \code{beta} and \code{phi} matrices.
+Name the threshold list \code{kappa} in the initializer. If its elements
+have names, they are matched by outcome name. For a mixed fit, an initializer
+function taking \code{node_id} supplies the one-element list for that node.
+}
+
 \section{Internal predictor centering}{
 
 Stan samples intercepts (Gaussian/Bernoulli) or thresholds (ordinal) using
@@ -203,6 +233,10 @@ single_index <- data.frame(id = 1, occasion = c(1, 2, 4, 5), y = c(1, 2, 3, 4))
 day_beep <- data.frame(id = 1, day = c(1, 1, 1, 2, 2),
                        beep = c(1, 2, 4, 1, 2), y = c(1, 2, 3, 4, 5))
 # time_col = "day", beep_col = "beep": only within-day beeps 1 -> 2.
+# Define a shared ordinal scale or separate scales named by outcome.
+shared_scale <- 0:4
+separate_scales <- list(y1 = 0:1, y2 = c(1, 2, 4, 5))
+# Pass categories = shared_scale or categories = separate_scales to bvar().
 \dontrun{
 # Run bvar on studentlife data
 data(studentlife, package = "bvarnet")

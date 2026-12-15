@@ -171,7 +171,7 @@
 ## ---- model structure without observation data ----
 #' @noRd
 .bvarnet_model_info <- function(standata) {
-  fields <- c("p", "J", "K", "n_obs", "n_fe", "n_re", "C", "C_per_node",
+  fields <- c("p", "J", "K", "n_obs", "n_fe", "n_re", "C", "C_per_node", "categories",
               "fe_interaction_terms", "fe_interaction_colnames")
   info <- standata[intersect(fields, names(standata))]
   info$param_names <- get_param_names(standata)

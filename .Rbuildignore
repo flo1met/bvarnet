@@ -16,6 +16,9 @@
 ^CONTRIBUTING\.md$
 ^plans$
 ^experiments$
+^cache$
+^build$
+^Rplots\.pdf$
 ^vignettes/.*\.Rmd\.orig$
 ^tests/testthat/_problems$
 ^tests/testthat/testthat-problems\.rds$

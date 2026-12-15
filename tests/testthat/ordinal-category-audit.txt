@@ -1,0 +1,36 @@
+Ordinal category consumer audit
+==============================
+
+Consumer                         Representation / action                     Verification
+-------------------------------- ------------------------------------------ ----------------------------------------
+bvar joint preparation           Resolve raw supports; code Y, preserve B   test-ordinal-categories
+bvar mixed preparation           Same resolver; retain every lag column     test-ordinal-categories[-stan]
+model_ordinal (joint and p=1)     Per-outcome C; packed thresholds and prior  test-ordinal-categories-stan
+CmdStan JSON and initializers    Explicit array dimensions, including 1     singleton arrays test; compiled execution
+posterior conversions/summaries  Flat ragged variable columns; exact rename  packed names and ragged methods tests
+print.bvarnet                    Uses dimensions/families, no scalar C      ragged methods; integration; save-data tests
+summary and summary printing     Uses extract_param's existing draw names   ragged methods; integration; save-data tests
+extract_draws / extract_param    Already select existing flat columns       ragged methods; integration
+extract_temporal                 Uses phi and public predictor names        ragged methods; integration; raw B checks
+extract_network_matrix           Uses phi and dimensions, no threshold grid ragged methods; integration
+extract_random_effects           Uses sd_u/u dimensions independently of C  ragged methods; existing RE tests
+bf_table / savage_dickey         Public node indices select shared prior    ragged methods; analytic prior densities
+compare_to_truth                 Enumerate per-node truth threshold lengths direct ragged truth; simulator regression
+sim_var                          Retain current shared-C simulation API     existing simulator tests
+generate_response_node           Uses length(kappa) for its own support     existing simulator and mixed tests
+generate_response_ordinal        Called by shared-C simulator only          existing simulator tests
+plot / predict / simulate        No package-specific registered methods     NAMESPACE and R implementation inventory
+posterior-predictive prototypes  tests/testthat/_problems only; not shipped no new prediction API introduced
+model_info / save_data           Retain normalized allowed values/counts    ragged methods; integration; serialization
+model binary resolver/cache      Source hash separates incompatible models  existing download-model tests; new install
+
+Test names refer to files in tests/testthat/. No legacy-object migration or
+compatibility layer was added. The source-level audit found a related
+compare_to_truth issue: pure ordinal models skipped their first covariate as
+though it were a mixed-fit intercept sentinel. The direct ragged truth fixture
+now checks that every first covariate is retained; mixed fits still skip their
+actual ordinal intercept sentinel.
+
+The threshold prior is a single shared scalar specification, not a per-node
+or per-threshold prior API. Normal, Student-t and Cauchy packed prior densities
+are checked in public, uncentered coordinates.

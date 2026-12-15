@@ -1,6 +1,7 @@
 .Rproj.user
 .Rhistory
 .RData
+/Rplots.pdf
 .httr-oauth
 .DS_Store
 .quarto
@@ -19,6 +20,8 @@ src/stan/**/*.EXE
 dev/
 plans/
 experiments/
+cache/
+build/
 
 AGENTS.md
 docs/

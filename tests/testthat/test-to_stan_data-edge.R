@@ -107,7 +107,7 @@ test_that("ordinal Y with integer-valued doubles passes", {
   )
   sd <- to_stan_data(df, "ordinal", "id", "t", "y_1", character(0), K = 1)
   expect_true(is.integer(sd$Y))
-  expect_equal(sd$C, 3L)
+  expect_equal(as.integer(sd$C), 3L)
 })
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -122,7 +122,7 @@ test_that("ordinal C=2 returns correct metadata", {
   )
   sd <- to_stan_data(df, "ordinal", "id", "t", "y_1", character(0), K = 1)
 
-  expect_equal(sd$C, 2L)
+  expect_equal(as.integer(sd$C), 2L)
   expect_true("prior_kappa_fam" %in% names(sd))
   expect_true("kappa_scale" %in% names(sd))
 })
@@ -256,6 +256,7 @@ test_that(".to_stan_data_node extracts correct column and applies family rules",
   # --- Ordinal: strips intercept from X ---
   shared_o <- .to_stan_data_shared(df, "id", "t",
                                     "y_1_ord", character(0), K = 1)
+  shared_o$categories <- .resolve_ordinal_categories(df, "ordinal", "y_1_ord")
   node_o <- .to_stan_data_node(shared_o, 1L, "ordinal", set_priors())
   expect_true(is.integer(node_o$Y))
   expect_false("Intercept" %in% colnames(node_o$X))

@@ -137,7 +137,7 @@ test_that("to_stan_data where ordinal Y has values < 1 gives error", {
 
   expect_error(
     to_stan_data(df, "ordinal", "id", "t", paste0("y_", 1:2), character(0), K = 1),
-    "< 1"
+    "start at 1"
   )
 })
 

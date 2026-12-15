@@ -70,27 +70,28 @@ to_stan_data <- function(data,
                          K,
                          na_action = c("listwise"), # add automatic LW deletion
                          priors = set_priors(),
-                         beep_col = NULL) {
+                         beep_col = NULL, categories = NULL, category_spec = NULL) {
 
   ## Use shared helper for all family-agnostic data wrangling
   family <- match.arg(family, choices = c("bernoulli", "ordinal", "gaussian"))
+  if (is.null(category_spec))
+    category_spec <- .resolve_ordinal_categories(data, family, y_cols, categories)
 
   shared <- .to_stan_data_shared(
     data = data, id_col = id_col, time_col = time_col,
     y_cols = y_cols, x_cols = x_cols, center_x = center_x,
     fe_interactions = fe_interactions, re_interactions = re_interactions,
     re_cols = re_cols, re_temporal = re_temporal, K = K,
-    na_action = na_action, beep_col = beep_col
+    na_action = na_action, beep_col = beep_col, category_spec = category_spec
   )
 
   ## Family-specific Y casting
   Y <- shared$Y
   X <- shared$X
   if (family == "ordinal") {
-    if (any(Y != floor(Y), na.rm = TRUE)) {
-      stop("Ordinal Y must contain integer values. Found non-integer entries.")
-    }
-    Y <- matrix(as.integer(Y), nrow = nrow(Y), ncol = ncol(Y))
+    Y <- vapply(seq_along(y_cols), function(j)
+      match(Y[, j], category_spec[[y_cols[j]]]), integer(nrow(Y)))
+    Y <- matrix(Y, nrow = shared$n_obs, ncol = shared$p)
     colnames(Y) <- colnames(shared$Y)
     # Strip intercept from X for ordinal
     if ("Intercept" %in% colnames(X)) {
@@ -102,13 +103,6 @@ to_stan_data <- function(data,
   }
 
   n_fe <- ncol(X)
-
-  if (family == "ordinal") {
-    C <- max(Y, na.rm = TRUE)
-    if (min(Y, na.rm = TRUE) < 1L) {
-      stop("Ordinal Y must be coded as integers starting at 1. Found values < 1.")
-    }
-  }
 
   ## Data-dependent scaling for Gaussian. The joint path shares one s_y across
   ## all outcomes; .to_stan_data_node() scales per node.
@@ -161,7 +155,9 @@ to_stan_data <- function(data,
   out$design_spec <- shared$design_spec
 
   if (family == "ordinal") {
-    out$C              <- C
+    out <- c(out, .ordinal_layout(category_spec))
+    out$categories <- category_spec
+    out$C_per_node <- lengths(category_spec)
     out$prior_kappa_fam <- priors$kappa$family_int
     out$kappa_loc      <- priors$kappa$loc
     out$kappa_scale    <- priors$kappa$scale
@@ -212,7 +208,7 @@ to_stan_data <- function(data,
                                   center_x = FALSE, fe_interactions = NULL,
                                   re_interactions = NULL, re_cols = character(0),
                                   re_temporal = FALSE, K, na_action = "listwise",
-                                  beep_col = NULL) {
+                                  beep_col = NULL, category_spec = NULL) {
 
   if (!is.numeric(K) || length(K) != 1L || !is.finite(K) ||
       K < 1 || K != floor(K) || K > .Machine$integer.max)
@@ -328,6 +324,7 @@ to_stan_data <- function(data,
 
   list(
     p = p, J = J, K = K, n_obs = n_obs,
+    categories = category_spec, C_per_node = lengths(category_spec),
     n_fe = ncol(X), n_re = ncol(Z),
     id = id_out, time_obs = time_obs, index_obs = index_obs, Y = Y, X = X, B = B, Z = Z,
     id_levels = as.character(ids_unique),
@@ -363,12 +360,13 @@ to_stan_data <- function(data,
   Y_node <- shared$Y[, node]
 
   if (family == "ordinal") {
-    if (any(Y_node != floor(Y_node), na.rm = TRUE)) {
-      stop("Ordinal Y must contain integer values. Found non-integer entries.")
-    }
-    Y_out <- matrix(as.integer(Y_node), ncol = 1L)
+    name <- colnames(shared$Y)[node]
+    category_spec <- shared$categories[name]
+    if (is.null(category_spec[[1L]]))
+      stop("Resolve ordinal categories before node preparation.", call. = FALSE)
+    Y_out <- matrix(match(Y_node, category_spec[[1L]]), ncol = 1L,
+                    dimnames = list(NULL, name))
     X_out <- shared$X[, -1, drop = FALSE]  # strip intercept
-    C     <- max(Y_out)
     n_fe  <- ncol(X_out)
   } else if (family == "bernoulli") {
     Y_out <- matrix(as.integer(Y_node), ncol = 1L)
@@ -433,7 +431,9 @@ to_stan_data <- function(data,
   }
 
   if (family == "ordinal") {
-    out$C <- C
+    out <- c(out, .ordinal_layout(category_spec))
+    out$categories <- category_spec
+    out$C_per_node <- lengths(category_spec)
     out$prior_kappa_fam <- node_priors$kappa$family_int
     out$kappa_loc  <- node_priors$kappa$loc
     out$kappa_scale <- node_priors$kappa$scale

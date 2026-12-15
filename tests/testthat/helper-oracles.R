@@ -103,7 +103,7 @@ compile_stan_source <- function(model_name) {
   if (family == "gaussian")
     base <- c(base, "prior_sigma_fam", "sigma_loc", "sigma_scale", "sigma_df")
   if (family == "ordinal")
-    base <- c(base, "C", "prior_kappa_fam", "kappa_loc", "kappa_scale", "kappa_df")
+    base <- c(base, "C", "threshold_offset", "sum_Cm1", "prior_kappa_fam", "kappa_loc", "kappa_scale", "kappa_df")
   base
 }
 
@@ -127,7 +127,7 @@ stan_map <- function(model_name, standata, seed = 1L) {
 
 #' @noRd
 oracle_lprior <- function(x, fam, loc, scale, df) {
-  x <- as.vector(x)
+  x <- unlist(x, use.names = FALSE)
   if (length(x) == 0L) return(0)
   switch(as.character(fam),
     "1" = sum(stats::dnorm(x, loc, scale, log = TRUE)),
@@ -202,7 +202,7 @@ oracle_lp_gaussian <- function(pars, sd_) {
 oracle_lp_ordinal <- function(pars, sd_) {
   eta <- oracle_eta(pars$beta, pars$phi, sd_)
   ll  <- sum(vapply(seq_len(sd_$p), function(j)
-    oracle_ll_acat_node(eta[, j], pars$kappa[j, ], sd_$Y[, j], sd_$C),
+    oracle_ll_acat_node(eta[, j], pars$kappa[[j]], sd_$Y[, j], sd_$C[j]),
     numeric(1)))
   ll +
     # no intercept row for ordinal: every beta row is a plain covariate
@@ -225,7 +225,7 @@ oracle_lp_ordinal <- function(pars, sd_) {
 oracle_par_spec <- function(family, sd_) {
   spec <- list(beta = c(sd_$n_fe, sd_$p), phi = c(sd_$p * sd_$K, sd_$p))
   if (family == "gaussian") spec$log_sigma <- c(sd_$p, 1L)
-  if (family == "ordinal")  spec$kappa     <- c(sd_$p, sd_$C - 1L)
+  if (family == "ordinal")  spec$kappa     <- c(sum(sd_$C - 1L), 1L)
   spec
 }
 
@@ -239,6 +239,7 @@ oracle_unpack <- function(v, family, sd_) {
     i <- i + n
   }
   if (family == "gaussian") out$sigma <- as.vector(exp(out$log_sigma))
+  if (family == "ordinal") out$kappa <- split(as.vector(out$kappa), rep(seq_len(sd_$p), sd_$C - 1L))
   out
 }
 
@@ -279,7 +280,7 @@ stan_matrix <- function(est, name, dim) {
 oracle_flatten <- function(pars, family, sd_) {
   v <- c(beta = as.vector(pars$beta), phi = as.vector(pars$phi))
   if (family == "gaussian") v <- c(v, sigma = as.vector(pars$sigma))
-  if (family == "ordinal")  v <- c(v, kappa = as.vector(pars$kappa))
+  if (family == "ordinal")  v <- c(v, kappa = unlist(pars$kappa, use.names = FALSE))
   v
 }
 
@@ -291,8 +292,7 @@ stan_flatten <- function(est, family, sd_) {
   if (family == "gaussian")
     v <- c(v, sigma = unname(est[paste0("sigma[", seq_len(sd_$p), "]")]))
   if (family == "ordinal")
-    v <- c(v, kappa = as.vector(stan_matrix(est, "kappa",
-                                            c(sd_$p, sd_$C - 1L))))
+    v <- c(v, kappa = unname(est[paste0("kappa_packed[", seq_len(sum(sd_$C - 1L)), "]")]))
   v
 }
 

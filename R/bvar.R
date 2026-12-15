@@ -49,6 +49,17 @@
 #'   A scalar is recycled to all \code{y_cols}. A vector of length
 #'   \code{length(y_cols)} (named or positional) specifies per-node families.
 #'   Valid values: \code{"bernoulli"}, \code{"ordinal"}, \code{"gaussian"}.
+#' @param categories Allowed ordinal category values. Use \code{NULL} (default)
+#'   to infer \code{1:max(observed)} separately for each ordinal outcome, using
+#'   all nonmissing input values before row filtering. This retains unobserved
+#'   interior categories but cannot infer an unobserved upper endpoint.
+#'   A numeric vector such as \code{1:5} or \code{0:4} specifies the allowed
+#'   values for every ordinal outcome. A named list such as
+#'   \code{list(y1 = 1:3, y2 = 1:5)} specifies values separately; names must
+#'   match exactly the ordinal outcomes, including in mixed-family models.
+#'   Each vector must contain at least two finite, strictly increasing,
+#'   integer-valued numbers, such as \code{c(1, 2, 4, 5)}. Supply the actual
+#'   category values. Raw ordinal columns must be numeric. 
 #' @param priors A \code{bvarnet_priors} object from \code{set_priors()}.
 #'   Defaults to \code{set_priors()} (package defaults).
 #' @param iter Integer. Number of post-warmup iterations per chain. Default 4000.
@@ -100,6 +111,12 @@
 #' because they could bias temporal and non-temporal parameters. Passing the
 #' removed argument is an error. Fits may use fewer responses and give different
 #' estimates than the former default.
+#'
+#' @section Ordinal categories and thresholds:
+#' Ordinal thresholds have independent identical priors specified by
+#' \code{set_priors(kappa = ...)} (Normal(0, 2) by default), regardless of
+#' category count. Public thresholds are named \code{kappa[node, threshold]};
+#' each outcome has one fewer threshold than its resolved category count.
 #'
 #' @section Internal predictor centering:
 #' Stan samples intercepts (Gaussian/Bernoulli) or thresholds (ordinal) using
@@ -176,6 +193,7 @@ bvar <- function(id_col,
                  na_action = c("listwise"),
                  data,
                  family = c("bernoulli", "ordinal", "gaussian"),
+                 categories = NULL,
                  priors = set_priors(),
                  iter = 4000,
                  warmup = 1000,
@@ -195,6 +213,7 @@ bvar <- function(id_col,
   dots <- .check_sampler_dots(...)
 
   family_vec <- .parse_family(family, y_cols)
+  category_spec <- .resolve_ordinal_categories(data, family_vec, y_cols, categories)
   is_mixed   <- length(unique(family_vec)) > 1L
 
   # Validate and ensure all required prior slots exist
@@ -211,7 +230,7 @@ bvar <- function(id_col,
       re_interactions = re_interactions,
       re_cols = re_cols, re_temporal = re_temporal,
       K = K, na_action = na_action, beep_col = beep_col,
-      data = data, family_vec = family_vec, priors = priors,
+      data = data, family_vec = family_vec, priors = priors, category_spec = category_spec,
       iter = iter, warmup = warmup, chains = chains, cores = cores,
       seed = seed, adapt_delta = adapt_delta, max_treedepth = max_treedepth,
       save_data = save_data, dots = dots
@@ -236,7 +255,7 @@ bvar <- function(id_col,
                             K = K,
                             na_action = na_action,
                             beep_col = beep_col,
-                            priors = priors
+                            priors = priors, category_spec = category_spec
                            )
 
   # Prior warnings (uses actual n_re from built design)
@@ -249,16 +268,7 @@ bvar <- function(id_col,
 
   sample_call <- function() {
     do.call(stanmodel$sample, c(
-      list(data = standata[!names(standata) %in%
-                                  c("fe_interaction_terms",
-                                    "fe_interaction_colnames",
-                                    "id_levels",
-                                    "x_center_means",
-                                    "time_obs",
-                                    "index_obs",
-                                    "row_map",
-                                    "n_rows_data",
-                                    "design_spec")],
+      list(data = .bvarnet_sampling_data(standata),
            seed = seed,
            iter_warmup = warmup,
            iter_sampling = iter,
@@ -279,7 +289,7 @@ bvar <- function(id_col,
 
   # Extract everything from CmdStanMCMC into plain base-R objects, then discard
   # the fit object (CSV refs, compiled binary, lazy draws) to keep memory lean.
-  raw_draws   <- .bvarnet_public_draws(stanfit$draws(format = "array"))
+  raw_draws   <- .bvarnet_public_draws(stanfit$draws(format = "array"), standata)
   draws       <- unclass(raw_draws)         # strip draws_array class; dimnames preserved
   attr(draws, "class") <- NULL              # ensure it is a plain array
 
@@ -368,7 +378,7 @@ bvar <- function(id_col,
 .bvar_nodewise <- function(id_col, time_col, y_cols, x_cols,
                            center_x, fe_interactions, re_interactions,
                            re_cols, re_temporal, K, na_action, beep_col,
-                           data, family_vec, priors,
+                           data, family_vec, priors, category_spec,
                            iter, warmup, chains, cores,
                            seed, adapt_delta, max_treedepth,
                            save_data = TRUE, dots = list()) {
@@ -380,7 +390,7 @@ bvar <- function(id_col,
     y_cols = y_cols, x_cols = x_cols, center_x = center_x,
     fe_interactions = fe_interactions, re_interactions = re_interactions,
     re_cols = re_cols, re_temporal = re_temporal, K = K,
-    na_action = na_action, beep_col = beep_col
+    na_action = na_action, beep_col = beep_col, category_spec = category_spec
   )
 
   # Prior warnings (uses actual n_re from built design)
@@ -417,7 +427,7 @@ bvar <- function(id_col,
       node_dots <- dots_nodes[[j]]
       out[[j]] <- do.call(resolved[[j]]$model$sample, c(
         list(
-          data            = sd_nodes[[j]],
+          data            = .bvarnet_sampling_data(sd_nodes[[j]]),
           seed            = seed,
           iter_warmup     = warmup,
           iter_sampling   = iter,
@@ -435,6 +445,15 @@ bvar <- function(id_col,
     .bvarnet_with_libpath(file.path(cache_dir, "lib", "tbb"), run_sampling())
   } else {
     run_sampling()
+  }
+
+  # In the saved mixed-fit data, Y records the ordinal codes sent to each Stan
+  # model. categories maps those codes to the original values. The lag and
+  # interaction designs were built from the original scores.
+  if (save_data) {
+    for (j in which(family_vec == "ordinal")) {
+      shared$Y[, j] <- sd_nodes[[j]]$Y[, 1L]
+    }
   }
 
   # --- Combine into bvarnet object ---
@@ -461,7 +480,9 @@ bvar <- function(id_col,
   conv_chunks <- vector("list", p)
 
   for (j in seq_len(p)) {
-    raw_draws <- .bvarnet_public_draws(fits[[j]]$draws(format = "array"))
+    node_spec <- if (family_vec[j] == "ordinal")
+      .ordinal_layout(shared$categories[names(family_vec)[j]]) else NULL
+    raw_draws <- .bvarnet_public_draws(fits[[j]]$draws(format = "array"), node_spec, node_ids = j)
     arr <- unclass(raw_draws)
     attr(arr, "class") <- NULL
     par_names <- dimnames(arr)[[3]]
@@ -469,7 +490,7 @@ bvar <- function(id_col,
     # Extract and remove lp__
     lp_idx <- which(par_names == "lp__")
     if (length(lp_idx) > 0L) {
-      lp_chunks[[j]] <- arr[, , lp_idx, drop = TRUE]  # [iter, chains]
+      lp_chunks[[j]] <- matrix(arr[, , lp_idx, drop = FALSE], dim(arr)[1], dim(arr)[2])
       arr <- arr[, , -lp_idx, drop = FALSE]
       par_names <- par_names[-lp_idx]
     }
@@ -546,13 +567,6 @@ bvar <- function(id_col,
   standata_full <- shared
   stopifnot(standata_full$p == p, standata_full$K == shared$K)
 
-  ord_idx <- which(family_vec == "ordinal")
-  if (length(ord_idx) > 0L) {
-    standata_full$C_per_node <- vapply(ord_idx, function(j)
-      as.integer(max(shared$Y[, j])), integer(1L))
-    names(standata_full$C_per_node) <- as.character(ord_idx)
-  }
-
   # --- f) Return object ---
   structure(
     list(
@@ -599,9 +613,7 @@ bvar <- function(id_col,
     return(sprintf("sigma[%d]", j))
   }
   if (grepl("^kappa\\[", name)) {
-    parts <- regmatches(name, regexec("^kappa\\[(\\d+),(\\d+)\\]$", name))[[1]]
-    c_val <- as.integer(parts[3])
-    return(sprintf("kappa[%d,%d]", j, c_val))
+    return(name) # packed thresholds already carry their global outcome index
   }
   if (grepl("^sd_u\\[", name)) {
     parts <- regmatches(name, regexec("^sd_u\\[(\\d+),(\\d+)\\]$", name))[[1]]
